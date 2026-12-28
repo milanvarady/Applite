@@ -8,6 +8,7 @@
 import Foundation
 
 enum CaskLoadError: LocalizedError {
+    case failedToRefreshTaps
     case failedToLoadCategoryJSON
     case failedToLoadAdditionalInfo
     case failedToGetUpdateFrequency
@@ -16,6 +17,9 @@ enum CaskLoadError: LocalizedError {
     /// `AlertManager`), so every case is localized.
     var errorDescription: String? {
         switch self {
+        case .failedToRefreshTaps:
+            return String(localized: "Couldn’t refresh third-party taps. Previously loaded tap data was kept. Try again.",
+                          comment: "Shown when a manual catalog refresh could not read Homebrew taps")
         case .failedToLoadCategoryJSON:
             return String(localized: "Failed to load categories",
                           comment: "Error shown when the app category list couldn't be read")

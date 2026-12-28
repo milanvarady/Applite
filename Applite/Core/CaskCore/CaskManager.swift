@@ -179,12 +179,12 @@ final class CaskManager {
     /// No "Quit" button: it dates from when a failed load meant an empty, useless window. The DB
     /// catalog renders regardless now, so quitting isn't a remedy — offering it as the loudest
     /// option told a non-technical user their app was broken when it wasn't.
-    private func loadFailureActions(surfacingIn surface: AlertManager) -> [AppAlert.Action] {
+    private func loadFailureActions(surfacingIn surface: AlertManager, forceSync: Bool = false) -> [AppAlert.Action] {
         [
             // `surface` is captured weakly: it holds the alert, which holds this action — a strong
             // capture would be a manager retaining itself through its own presented alert.
             AppAlert.Action("Retry") { [weak self, weak surface] in
-                Task { await self?.loadData(surfacingErrorsIn: surface) }
+                Task { await self?.loadData(forceSync: forceSync, surfacingErrorsIn: surface) }
             },
             .ok
         ]
@@ -247,12 +247,20 @@ final class CaskManager {
         // it only on the branches where brew is valid/recovered and no overlay will show.
         let catalogError = await loadCatalog(forceSync: forceSync)
 
+        func showCatalogErrorIfNeeded() {
+            guard let catalogError else { return }
+            // Settings already has a Refresh Catalog button. Retrying through that button
+            // lets the view clear its pending-change banner once the refresh succeeds.
+            let actions: [AppAlert.Action] = forceSync && surface !== alert
+                ? [.ok]
+                : loadFailureActions(surfacingIn: surface, forceSync: forceSync)
+            surface.show(error: catalogError, title: "Catalog refresh incomplete", actions: actions)
+        }
+
         if await BrewPaths.isSelectedBrewPathValid() {
-            if let catalogError {
-                surface.show(error: catalogError, title: "Couldn't load app catalog", actions: loadFailureActions(surfacingIn: surface))
-            }
+            showCatalogErrorIfNeeded()
             await loadInstalledState(surfacingErrorsIn: surface)
-            return true
+            return catalogError == nil
         }
 
         // Selected brew is invalid — attempt recovery (detect existing / reinstall annex).
@@ -275,9 +283,7 @@ final class CaskManager {
         }
 
         // Recovered — the catalog alert is now the only possible surface, so raise it.
-        if let catalogError {
-            surface.show(error: catalogError, title: "Couldn't load app catalog", actions: loadFailureActions(surfacingIn: surface))
-        }
+        showCatalogErrorIfNeeded()
         await loadInstalledState(surfacingErrorsIn: surface)
         return catalogError == nil
     }
@@ -299,7 +305,7 @@ final class CaskManager {
                 self.categories = catalog.categories
                 self.taps = catalog.taps
             }
-            return nil
+            return catalog.warning
         } catch {
             Self.logger.error("Catalog load failure. Reason: \(error.localizedDescription)")
             return error
