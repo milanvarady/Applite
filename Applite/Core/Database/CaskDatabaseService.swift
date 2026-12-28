@@ -148,8 +148,13 @@ struct CaskDatabaseService {
                 try record.upsert(db)
             }
 
-            // Update last sync timestamp
-            try setLastSyncDate(Date.now, in: db)
+            if pruneTapCasks {
+                try setLastSyncDate(Date.now, in: db)
+            } else {
+                // A forced refresh can fail while the previous timestamp is still fresh.
+                // Keep cached tap rows, but let the next catalog load retry the scan.
+                try db.execute(sql: "DELETE FROM metadata WHERE key = 'lastSyncDate'")
+            }
         }
 
         logger.info("Database sync completed")

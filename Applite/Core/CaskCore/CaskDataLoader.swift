@@ -38,16 +38,17 @@ final class CaskDataLoader {
     /// Does NOT shell out to the brew CLI — that's `refreshInstalled`/`refreshOutdated`.
     /// On a warm DB this completes in tens of milliseconds; on a cold DB it triggers an API sync first.
     /// Pass `forceSync: true` to bypass the freshness gate (used by the manual refresh action).
-    func loadCatalogData(forceSync: Bool = false) async throws -> (categories: [CategoryLoadResult], taps: [TapLoadResult]) {
+    func loadCatalogData(forceSync: Bool = false) async throws -> (categories: [CategoryLoadResult], taps: [TapLoadResult], warning: CaskLoadError?) {
         logger.info("Starting catalog load (forceSync: \(forceSync))")
 
         // 1. Sync database from API. If a non-forced sync fails (offline / transient) but the DB
         // already holds a catalog, fall back to that stale data instead of throwing the whole load
         // into an all-session shimmer. A forced manual refresh still throws so the caller can tell
         // the user the refresh didn't go through (their previously-loaded catalog stays on screen).
+        var warning: CaskLoadError?
         do {
             if forceSync {
-                try await performSync()
+                warning = try await performSync()
             } else {
                 try await syncIfNeeded()
             }
@@ -86,7 +87,7 @@ final class CaskDataLoader {
 
         logger.info("Catalog load completed: \(categoryResults.count) categories, \(tapResults.count) taps")
 
-        return (categories: categoryResults, taps: tapResults)
+        return (categories: categoryResults, taps: tapResults, warning: warning)
     }
 
     // MARK: - Search
@@ -133,11 +134,11 @@ final class CaskDataLoader {
             logger.info("Database is fresh, skipping sync")
             return
         }
-        try await performSync()
+        _ = try await performSync()
     }
 
     /// Always runs an API sync regardless of the freshness gate.
-    private func performSync() async throws {
+    private func performSync() async throws -> CaskLoadError? {
         logger.info("Syncing catalog from API")
 
         // Fetch DTOs, analytics, and tap casks concurrently.
@@ -175,6 +176,8 @@ final class CaskDataLoader {
         try await dbService.syncFromAPI(records: records, pruneTapCasks: !tapFetchFailed)
 
         logger.info("Sync completed: \(records.count) casks")
+        // A manual refresh should show the updated catalog and explain any stale taps.
+        return tapFetchFailed ? .failedToRefreshTaps : nil
     }
 
     // MARK: - Network Fetching
